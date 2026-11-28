@@ -107,6 +107,8 @@ data class DownloadItem(
     val status: DownloadStatus,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long? = null,
+    val completedSegments: Int? = null,
+    val totalSegments: Int? = null,
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
@@ -132,10 +134,19 @@ data class DownloadItem(
 
     val progressFraction: Float
         get() {
-            val total = totalBytes?.takeIf { it > 0L } ?: return 0f
-            return (downloadedBytes.toDouble() / total.toDouble())
-                .toFloat()
-                .coerceIn(0f, 1f)
+            val total = totalBytes?.takeIf { it > 0L }
+            if (total != null) {
+                return (downloadedBytes.toDouble() / total.toDouble())
+                    .toFloat()
+                    .coerceIn(0f, 1f)
+            }
+            // Fall back to segment-based progress for HLS downloads (totalBytes not known upfront).
+            val completed = completedSegments?.takeIf { it >= 0 }
+            val segments = totalSegments?.takeIf { it > 0 }
+            if (completed != null && segments != null) {
+                return (completed.toFloat() / segments.toFloat()).coerceIn(0f, 1f)
+            }
+            return 0f
         }
 
     val logicalContentKey: String

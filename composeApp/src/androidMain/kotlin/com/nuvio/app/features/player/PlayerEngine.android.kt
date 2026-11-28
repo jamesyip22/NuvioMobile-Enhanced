@@ -427,8 +427,9 @@ private fun ExoPlayerSurface(
         resolvedMediaItem.isLocalFileSource()
     }
 
-    val extractorsFactory = remember(sourceUrl, liveStream) {
+    val extractorsFactory = remember(sourceUrl, liveStream, isLocalFileSource) {
         DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(isLocalFileSource && !liveStream)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or liveTsExtractorFlags(liveStream),
             )

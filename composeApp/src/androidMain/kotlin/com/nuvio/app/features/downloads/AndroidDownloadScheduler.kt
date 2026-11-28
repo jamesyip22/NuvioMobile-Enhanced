@@ -33,6 +33,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.nuvio.app.features.downloads.hls.AndroidHlsAesCipher
+import com.nuvio.app.features.downloads.hls.AndroidHlsCheckpointStore
+import com.nuvio.app.features.downloads.hls.AndroidHlsOutputSink
+import com.nuvio.app.features.downloads.hls.AndroidHlsSegmentFetcher
+import com.nuvio.app.features.downloads.hls.runHlsDownload
+import com.nuvio.app.features.downloads.hls.sanitizeHlsRequestHeaders
 import okhttp3.ConnectionPool
 
 internal class AndroidDownloadScheduler(val context: Context) {
@@ -164,6 +170,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             lock(fileName).withLock {
                 if (store.get(fileName) == null) {
                     File(directory, "$fileName.part").delete()
+                    File(directory, "$fileName.hls.json").delete()  // HLS checkpoint
                     transfer?.partialDocumentUri?.let(AndroidDownloadExport::delete)
                     DownloadSubtitleStorage(File(directory, fileName).toURI().toString()).remove()
                 }
@@ -224,6 +231,79 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     }?.let(onProgress)
                 }
             }
+
+            // ---- HLS branch -------------------------------------------------------
+            if (transfer.item.sourceUrl.isHlsDownloadUrl()) {
+                val partialFile = File(directory, "$fileName.part")
+                val checkpointStore = AndroidHlsCheckpointStore(directory)
+                val fetcher = AndroidHlsSegmentFetcher(
+                    client = client,
+                    sanitizedHeaders = sanitizeHlsRequestHeaders(transfer.item.sourceHeaders),
+                )
+                var lastHlsProgressAt = 0L
+                runHlsDownload(
+                    sourceUrl = transfer.item.sourceUrl,
+                    headers = transfer.item.sourceHeaders,
+                    fileName = fileName,
+                    sink = AndroidHlsOutputSink(partialFile),
+                    fetcher = fetcher,
+                    aesCipher = AndroidHlsAesCipher,
+                    checkpointStore = checkpointStore,
+                    preferredResolution = run {
+                        DownloadsSettingsRepository.ensureLoaded()
+                        DownloadsSettingsRepository.preferredResolution.value
+                    },
+                    onProgress = { completed, total, bytes ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastHlsProgressAt >= 1_000L || completed == total) {
+                            lastHlsProgressAt = now
+                            updateActive(transfer) {
+                                it.copy(
+                                    retryCount = 0,
+                                    item = it.item.copy(
+                                        downloadedBytes = bytes,
+                                        completedSegments = completed,
+                                        totalSegments = total,
+                                    ),
+                                )
+                            }?.let(onProgress)
+                        }
+                    },
+                )
+                currentCoroutineContext().ensureActive()
+                if (!isActive(transfer)) return@withLock false
+                subtitles.join()
+                if (!destination.isFile && !partialFile.renameTo(destination)) {
+                    throw IOException("Could not finalize the HLS downloaded file")
+                }
+                val bytes = destination.length()
+                val exportFolder = transfer.exportTreeUri?.let { treeUri ->
+                    AndroidDownloadExport.writableFolder(treeUri).also {
+                        if (it == null) Log.w(TAG, "Download location unavailable, keeping $fileName in app storage")
+                    }
+                }
+                val exportedUri = exportFolder?.let { AndroidDownloadExport.copyInto(it, destination).toString() }
+                val completed = updateActive(transfer) { current ->
+                    if (exportedUri != null) {
+                        AndroidDownloadExport.moveSubtitles(destination, exportedUri)
+                        destination.delete()
+                    }
+                    current.copy(item = current.item.copy(
+                        status = DownloadStatus.Completed,
+                        localFileUri = exportedUri ?: destination.toURI().toString(),
+                        downloadedBytes = bytes,
+                        totalBytes = bytes,
+                        completedSegments = null,
+                        totalSegments = null,
+                        errorMessage = null,
+                    ))
+                }
+                if (exportedUri != null && completed?.item?.localFileUri != exportedUri) {
+                    AndroidDownloadExport.delete(exportedUri)
+                }
+                return@withLock false
+            }
+            // ---- End HLS branch ---------------------------------------------------
 
             val exportFolder = transfer.exportTreeUri?.let { treeUri ->
                 AndroidDownloadExport.writableFolder(treeUri).also {

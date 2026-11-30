@@ -1,0 +1,55 @@
+name: Sync & Rebase Upstream HLS Branches
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Rebase feature/hls-downloads & personal/hls onto upstream
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FORK_PUSH_TOKEN || github.token }}
+
+      - name: Rebase and push if upstream has new commits
+        env:
+          HAS_PAT: ${{ secrets.FORK_PUSH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_PAT" != "true" ]; then
+            echo "Warning: FORK_PUSH_TOKEN secret is not set. GITHUB_TOKEN cannot push workflow changes or trigger downstream push workflows."
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/luqmanfadlli/NuvioMobile-Enhanced.git
+          git fetch upstream enhanced
+          git fetch origin feature/hls-downloads personal/hls
+
+          UPSTREAM_SHA=$(git rev-parse upstream/enhanced)
+          BASE_SHA=$(git merge-base origin/feature/hls-downloads upstream/enhanced)
+
+          if [ "$UPSTREAM_SHA" = "$BASE_SHA" ]; then
+            echo "Already up to date with upstream/enhanced ($UPSTREAM_SHA)."
+            exit 0
+          fi
+
+          echo "New upstream commits detected ($BASE_SHA -> $UPSTREAM_SHA). Rebasing..."
+          git checkout -B feature/hls-downloads origin/feature/hls-downloads
+          git rebase upstream/enhanced
+
+          git checkout -B personal/hls origin/personal/hls
+          git rebase feature/hls-downloads
+
+          git push --force-with-lease origin feature/hls-downloads personal/hls

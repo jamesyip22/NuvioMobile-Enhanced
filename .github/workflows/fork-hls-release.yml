@@ -1,0 +1,89 @@
+name: Build & Release Personal HLS APK
+
+on:
+  push:
+    branches:
+      - personal/hls
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-hls-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build fullRelease ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare runtime properties & keystore
+        env:
+          LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$LOCAL_PROPERTIES_BASE64" ]; then
+            printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
+            sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+          else
+            touch local.properties
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+            echo "NUVIO_RELEASE_STORE_FILE=$PWD/release.keystore" >> local.properties
+          fi
+
+      - name: Set up Rust
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Compute release version
+        id: ver
+        run: |
+          BASE_VER=$(grep -E '^MARKETING_VERSION\s*=' iosApp/Configuration/Version.xcconfig | cut -d'=' -f2 | tr -d '[:space:]')
+          VERSION="${BASE_VER}.${GITHUB_RUN_NUMBER}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build fullRelease APK
+        run: |
+          ./gradlew :androidApp:assembleFullRelease \
+            -Pnuvio.android.distribution=full \
+            -Pnuvio.ios.distribution=appstore \
+            -Pnuvio.app.versionName="${{ steps.ver.outputs.version }}" \
+            --stacktrace
+
+      - name: Rename APK
+        run: |
+          cp androidApp/build/outputs/apk/full/release/androidApp-full-arm64-v8a-release.apk \
+             Nuvio-HLS-arm64-v8a-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nuvio-HLS-${{ steps.ver.outputs.tag }}
+          path: Nuvio-HLS-arm64-v8a-release.apk
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "Nuvio HLS ${{ steps.ver.outputs.tag }}"
+          body: "Automated personal HLS build from `personal/hls` (${{ github.sha }})."
+          files: Nuvio-HLS-arm64-v8a-release.apk
+          target_commitish: ${{ github.sha }}

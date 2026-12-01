@@ -49,6 +49,30 @@ internal class SubtitleCuePresenter(private val style: () -> SubtitleStyleState)
     }
 }
 
+/**
+ * Clears explicit bottom line positioning from horizontal text cues so ExoPlayer's `SubtitleView`
+ * honors the user's `bottomOffset` (`bottomPaddingFraction`) instead of pinning cues (e.g.
+ * CEA-608/708 captions in MPEG-TS/HLS or WebVTT) to a fixed line. Top-aligned, vertical, and
+ * bitmap cues keep their native placement.
+ */
+internal fun normalizeSubtitleCuePosition(cue: Cue): Cue {
+    if (cue.bitmap != null || cue.verticalType != Cue.TYPE_UNSET || cue.line == Cue.DIMEN_UNSET) {
+        return cue
+    }
+    val isTopAligned = when (cue.lineType) {
+        Cue.LINE_TYPE_FRACTION -> cue.line < 1f / 3f
+        Cue.LINE_TYPE_NUMBER -> cue.line >= 0f
+        else -> false
+    }
+    if (isTopAligned) {
+        return cue
+    }
+    return cue.buildUpon()
+        .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
+        .setLineAnchor(Cue.TYPE_UNSET)
+        .build()
+}
+
 private fun Cue.verticalPosition(): SubtitleVerticalPosition = when {
     line == Cue.DIMEN_UNSET -> SubtitleVerticalPosition.BOTTOM
     lineType == Cue.LINE_TYPE_NUMBER ->

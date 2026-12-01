@@ -99,4 +99,55 @@ class SubtitleCuePresenterTest {
         assertEquals("Top row", presenter.cues.topText.text)
         assertEquals("Bottom row", presenter.cues.bottomText.text)
     }
+
+    @Test
+    fun normalizeSubtitleCuePositionClearsBottomLinesAndPreservesTopAndBitmapCues() {
+        val ceaBottomCue = Cue.Builder()
+            .setText("Closed caption")
+            .setLine(0.85f, Cue.LINE_TYPE_FRACTION)
+            .setLineAnchor(Cue.ANCHOR_TYPE_END)
+            .build()
+        val vttBottomLineCue = Cue.Builder()
+            .setText("VTT bottom")
+            .setLine(-1f, Cue.LINE_TYPE_NUMBER)
+            .setLineAnchor(Cue.ANCHOR_TYPE_END)
+            .build()
+        val topCue = Cue.Builder()
+            .setText("Top sign")
+            .setLine(0.1f, Cue.LINE_TYPE_FRACTION)
+            .setLineAnchor(Cue.ANCHOR_TYPE_START)
+            .build()
+        val topNumberCue = Cue.Builder()
+            .setText("Top row")
+            .setLine(1f, Cue.LINE_TYPE_NUMBER)
+            .setLineAnchor(Cue.ANCHOR_TYPE_START)
+            .build()
+        val bitmapCue = Cue.Builder()
+            .setBitmap(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))
+            .setLine(0.9f, Cue.LINE_TYPE_FRACTION)
+            .setLineAnchor(Cue.ANCHOR_TYPE_END)
+            .build()
+
+        val normalizedCea = normalizeSubtitleCuePosition(ceaBottomCue)
+        assertEquals(Cue.DIMEN_UNSET, normalizedCea.line)
+        assertEquals(Cue.TYPE_UNSET, normalizedCea.lineType)
+        assertEquals(Cue.TYPE_UNSET, normalizedCea.lineAnchor)
+
+        val normalizedVtt = normalizeSubtitleCuePosition(vttBottomLineCue)
+        assertEquals(Cue.DIMEN_UNSET, normalizedVtt.line)
+        assertEquals(Cue.TYPE_UNSET, normalizedVtt.lineType)
+        assertEquals(Cue.TYPE_UNSET, normalizedVtt.lineAnchor)
+
+        val preservedTop = normalizeSubtitleCuePosition(topCue)
+        assertEquals(0.1f, preservedTop.line)
+        assertEquals(Cue.LINE_TYPE_FRACTION, preservedTop.lineType)
+
+        val preservedTopNumber = normalizeSubtitleCuePosition(topNumberCue)
+        assertEquals(1f, preservedTopNumber.line)
+        assertEquals(Cue.LINE_TYPE_NUMBER, preservedTopNumber.lineType)
+
+        val preservedBitmap = normalizeSubtitleCuePosition(bitmapCue)
+        assertEquals(0.9f, preservedBitmap.line)
+        assertEquals(Cue.LINE_TYPE_FRACTION, preservedBitmap.lineType)
+    }
 }

@@ -56,6 +56,17 @@ import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.valueForHTTPHeaderField
+import com.nuvio.app.features.downloads.hls.IosHlsAesCipher
+import com.nuvio.app.features.downloads.hls.IosHlsCheckpointStore
+import com.nuvio.app.features.downloads.hls.IosHlsOutputSink
+import com.nuvio.app.features.downloads.hls.IosHlsSegmentFetcher
+import com.nuvio.app.features.downloads.hls.runHlsDownload
+import com.nuvio.app.features.downloads.hls.sanitizeHlsRequestHeaders
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import platform.UIKit.UIApplication
 import platform.posix.FILE
 import platform.posix.fclose
@@ -82,6 +93,10 @@ private val backgroundSessionCompletionHandlers = mutableMapOf<String, () -> Uni
  */
 private val subtitlePreparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 private val subtitlePreparationJobs = mutableMapOf<String, Job>()
+
+/** Coroutine scope for HLS segment downloads (non-background, runs while app is foreground). */
+private val hlsDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+private val hlsDownloadJobs = mutableMapOf<String, Job>()
 
 @OptIn(ExperimentalForeignApi::class)
 private fun prepareDownloadSubtitles(downloadId: String, request: DownloadPlatformRequest) {
@@ -142,6 +157,13 @@ internal actual object DownloadsPlatformDownloader {
         onQueued: () -> Unit,
     ): DownloadsTaskHandle {
         prepareDownloadSubtitles(request.item.id, request)
+
+        // ---- HLS branch: use coroutine-based segment downloader ----
+        if (request.item.sourceUrl.isHlsDownloadUrl()) {
+            return startHlsDownload(request, onProgress, onSuccess, onFailure)
+        }
+        // ---- End HLS branch ----
+
         if (legacyDownloadsEnabled()) {
             return startLegacyDownload(request, onProgress, onSuccess, onFailure)
         }
@@ -167,6 +189,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
+        com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.remove(localFileUri)
         return resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
             val path = localFileUri.toLocalPath() ?: return@withAccess false
             if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
@@ -174,6 +197,7 @@ internal actual object DownloadsPlatformDownloader {
             }
 
             val fileName = path.substringAfterLast('/').takeIf { it.isNotBlank() } ?: return@withAccess false
+            removePathIfExists("$downloadsDirectory/$fileName.audio.ts")
             removePathIfExists("$downloadsDirectory/$fileName")
         }
     }
@@ -183,8 +207,14 @@ internal actual object DownloadsPlatformDownloader {
             val destinationPath = "$downloadsDirectory/$destinationFileName"
             NSURL.fileURLWithPath(destinationPath).absoluteString?.let { uri ->
                 DownloadSubtitleStorage(uri).remove()
+                com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.remove(uri)
             }
             IosBackgroundDownloadCoordinator.discardResumeData(destinationFileName)
+            // Also cancel and remove any active HLS download
+            hlsDownloadJobs.remove(destinationFileName)?.cancel()
+            IosHlsCheckpointStore(downloadsDirectory).delete(destinationFileName)
+            IosHlsCheckpointStore(downloadsDirectory).delete("$destinationFileName.audio")
+            removePathIfExists("$destinationPath.audio.part")
             removePathIfExists("$destinationPath.part")
         }
 
@@ -232,6 +262,110 @@ private class IosDownloadsTaskHandle(
         cancelDownloadSubtitles(downloadId)
         IosBackgroundDownloadCoordinator.cancelDownload(downloadId)
     }
+}
+
+/** Task handle for a coroutine-based HLS download. */
+@OptIn(ExperimentalForeignApi::class)
+private class IosHlsTaskHandle(
+    private val downloadId: String,
+    private val fileName: String,
+) : DownloadsTaskHandle {
+    override fun cancel() {
+        cancelDownloadSubtitles(downloadId)
+        hlsDownloadJobs.remove(fileName)?.cancel()
+    }
+}
+
+/**
+ * Starts an HLS segment download for iOS using the coroutine-based [runHlsDownload] engine.
+ * Uses app-private `<downloadsDir>/<fileName>.part` for staging, then moves to final path.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun startHlsDownload(
+    request: DownloadPlatformRequest,
+    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
+    onFailure: (message: String) -> Unit,
+): DownloadsTaskHandle {
+    val fileName = request.destinationFileName
+    val downloadId = request.item.id
+    hlsDownloadJobs.remove(fileName)?.cancel()
+
+    val job = hlsDownloadScope.launch {
+        try {
+            val (partPath, destinationPath, downloadsDir) = resolveDownloadsBaseDirectory()
+                .withAccess { dir ->
+                    Triple("$dir/$fileName.part", "$dir/$fileName", dir)
+                } ?: throw java.io.IOException("Downloads directory unavailable")
+            val audioPartPath = "$downloadsDir/$fileName.audio.part"
+
+            var lastProgressAt = 0.0
+
+            runHlsDownload(
+                sourceUrl = request.item.sourceUrl,
+                headers = request.item.sourceHeaders,
+                fileName = fileName,
+                sink = IosHlsOutputSink(partPath),
+                audioSink = IosHlsOutputSink(audioPartPath),
+                fetcher = IosHlsSegmentFetcher(sanitizeHlsRequestHeaders(request.item.sourceHeaders)),
+                aesCipher = IosHlsAesCipher,
+                checkpointStore = IosHlsCheckpointStore(downloadsDir),
+                preferredResolution = run {
+                    DownloadsSettingsRepository.ensureLoaded()
+                    DownloadsSettingsRepository.preferredResolution.value
+                },
+                onProgress = { completed, total, bytes ->
+                    val now = platform.Foundation.NSDate.date().timeIntervalSince1970
+                    if (now - lastProgressAt >= 0.5 || completed == total) {
+                        lastProgressAt = now
+                        onProgress(bytes, null)
+                    }
+                },
+            )
+
+            // Move .part → final
+            if (NSFileManager.defaultManager.fileExistsAtPath(destinationPath)) {
+                NSFileManager.defaultManager.removeItemAtPath(destinationPath, error = null)
+            }
+            val moveError: kotlinx.cinterop.ObjCObjectVar<NSError?>? = null
+            memScoped {
+                val err = alloc<kotlinx.cinterop.ObjCObjectVar<NSError?>>()
+                NSFileManager.defaultManager.moveItemAtPath(
+                    srcPath = partPath,
+                    toPath = destinationPath,
+                    error = err.ptr,
+                )
+                err.value?.let { throw java.io.IOException("Could not finalize HLS file: ${it.localizedDescription}") }
+            }
+            val audioSize = NSFileManager.defaultManager
+                .attributesOfItemAtPath(audioPartPath, error = null)
+                ?.get("NSFileSize") as? Long ?: 0L
+            if (audioSize > 0L) {
+                val audioDestPath = com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.privateAudioPath(destinationPath)
+                if (NSFileManager.defaultManager.fileExistsAtPath(audioDestPath)) {
+                    NSFileManager.defaultManager.removeItemAtPath(audioDestPath, error = null)
+                }
+                NSFileManager.defaultManager.moveItemAtPath(srcPath = audioPartPath, toPath = audioDestPath, error = null)
+            } else {
+                removePathIfExists(audioPartPath)
+            }
+
+            val finalUri = NSURL.fileURLWithPath(destinationPath).absoluteString
+                ?: "file://$destinationPath"
+            val totalBytes = NSFileManager.defaultManager
+                .attributesOfItemAtPath(destinationPath, error = null)
+                ?.get("NSFileSize") as? Long ?: 0L
+            onSuccess(finalUri, totalBytes)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // Partial file and checkpoint remain for resume
+        } catch (error: Exception) {
+            onFailure(error.message ?: "HLS download failed")
+        } finally {
+            hlsDownloadJobs.remove(fileName)
+        }
+    }
+    hlsDownloadJobs[fileName] = job
+    return IosHlsTaskHandle(downloadId = downloadId, fileName = fileName)
 }
 
 private class DownloadCallbacks(

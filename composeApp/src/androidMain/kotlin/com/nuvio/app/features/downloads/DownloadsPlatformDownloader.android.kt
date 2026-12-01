@@ -80,6 +80,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
+        com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.remove(localFileUri)
         if (AndroidDownloadExport.isContentUri(localFileUri)) {
             DownloadSubtitleStorage(localFileUri).remove()
             return AndroidDownloadExport.delete(localFileUri)

@@ -148,9 +148,6 @@ import com.nuvio.app.features.library.showTrackingMembershipRewriteFeedback
 import com.nuvio.app.features.library.toLibraryItem
 import com.nuvio.app.features.library.toggleLibraryWithFeedback
 import com.nuvio.app.features.library.toMetaPreview
-import com.nuvio.app.features.livetv.LiveTvChannel
-import com.nuvio.app.features.livetv.LiveTvRepository
-import com.nuvio.app.features.livetv.LiveTvVodPlayback
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
@@ -305,7 +302,6 @@ internal fun MainAppContent(
         val searchScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val searchListState = rememberLazyListState()
         val libraryScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
-        val liveTvScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val settingsRootActionRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val currentRoute = navBackStack.lastOrNull() as? AppRoute
         LaunchedEffect(currentRoute, posterNavigationEnabled) {
@@ -351,10 +347,6 @@ internal fun MainAppContent(
         LaunchedEffect(libraryItems) {
             warmLibraryReleaseSchedule(libraryItems)
         }
-        val showLiveTvInNavigation by remember {
-            LiveTvRepository.ensureLoaded()
-            LiveTvRepository.uiState
-        }.collectMappedAsState { it.showInNavigation }
         val libraryUiStateForBadge by LibraryRepository.uiState.collectAsStateWithLifecycle()
         val showLibraryBadge by remember {
             PosterCardStyleRepository.ensureLoaded()
@@ -487,15 +479,10 @@ internal fun MainAppContent(
     }
 
     fun activateTab(tab: AppScreenTab) {
-        val destination = if (tab == AppScreenTab.LiveTv && !showLiveTvInNavigation) {
-            AppScreenTab.Home
-        } else {
-            tab
-        }
         if (useNativeNavigation && onActivate != null) {
-            onActivate(destination)
+            onActivate(tab)
         } else {
-            selectedTab = destination
+            selectedTab = tab
         }
     }
 
@@ -520,14 +507,7 @@ internal fun MainAppContent(
                 searchScrollToTopRequests.tryEmit(Unit)
             }
             AppScreenTab.Library -> libraryScrollToTopRequests.tryEmit(Unit)
-            AppScreenTab.LiveTv -> liveTvScrollToTopRequests.tryEmit(Unit)
             AppScreenTab.Settings -> settingsRootActionRequests.tryEmit(Unit)
-        }
-    }
-
-    LaunchedEffect(showLiveTvInNavigation, selectedTab) {
-        if (!showLiveTvInNavigation && selectedTab == AppScreenTab.LiveTv) {
-            activateTab(AppScreenTab.Home)
         }
     }
 
@@ -539,13 +519,9 @@ internal fun MainAppContent(
         initialTab,
         currentRoute,
         selectedTab,
-        showLiveTvInNavigation,
     ) {
         NativeTabBridge.requestedTabs.collectLatest { requestedTab ->
             val requestedAppTab = requestedTab.toAppScreenTab()
-            if (requestedAppTab == AppScreenTab.LiveTv && !showLiveTvInNavigation) {
-                return@collectLatest
-            }
             if (
                 useNativeNavigation &&
                 currentRoute is TabsRoute &&
@@ -1614,59 +1590,6 @@ internal fun MainAppContent(
             selectedContinueWatchingForActions = item
         }
 
-        val onLiveTvChannelClick: (LiveTvChannel) -> Unit = { channel ->
-            coroutineScope.launch {
-                val playableChannel = runCatching {
-                    LiveTvRepository.prepareForPlayback(channel)
-                }.getOrDefault(channel)
-                val launchId = PlayerLaunchStore.put(
-                    PlayerLaunch(
-                        profileId = activePlaybackProfileId,
-                        title = playableChannel.name,
-                        sourceUrl = playableChannel.streamUrl,
-                        sourceHeaders = playableChannel.headers,
-                        streamType = playableChannel.streamType,
-                        logo = playableChannel.logoUrl,
-                        streamTitle = playableChannel.name,
-                        streamSubtitle = playableChannel.group,
-                        providerName = "Live TV",
-                        providerAddonId = "live-tv",
-                        contentType = "live",
-                        videoId = playableChannel.id,
-                        parentMetaId = playableChannel.id,
-                        parentMetaType = "live",
-                    ),
-                )
-                navController.navigate(PlayerRoute(launchId = launchId))
-            }
-        }
-
-        val onLiveTvVodClick: (LiveTvVodPlayback) -> Unit = { vod ->
-            val launchId = PlayerLaunchStore.put(
-                PlayerLaunch(
-                    profileId = activePlaybackProfileId,
-                    title = vod.title,
-                    sourceUrl = vod.streamUrl,
-                    sourceHeaders = vod.headers,
-                    streamType = vod.streamType,
-                    poster = vod.posterUrl,
-                    background = vod.episodeThumbnail ?: vod.posterUrl,
-                    seasonNumber = vod.seasonNumber,
-                    episodeNumber = vod.episodeNumber,
-                    episodeTitle = vod.episodeTitle,
-                    episodeThumbnail = vod.episodeThumbnail,
-                    streamTitle = vod.episodeTitle ?: vod.title,
-                    providerName = "Live TV",
-                    providerAddonId = "live-tv",
-                    contentType = "vod",
-                    videoId = null,
-                    parentMetaId = vod.id,
-                    parentMetaType = "live",
-                ),
-            )
-            navController.navigate(PlayerRoute(launchId = launchId))
-        }
-
         AppUpdaterHost(
             controller = appUpdaterController,
             modifier = Modifier.fillMaxSize(),
@@ -1731,19 +1654,16 @@ internal fun MainAppContent(
                         useNativeTabBar = useNativeTabBar,
                         liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                         liquidGlassNativeTabBarEnabled = liquidGlassNativeTabBarEnabled,
-                        showLiveTvInNavigation = showLiveTvInNavigation,
                         requests = remember(
                             homeScrollToTopRequests,
                             searchScrollToTopRequests,
                             libraryScrollToTopRequests,
-                            liveTvScrollToTopRequests,
                             settingsRootActionRequests,
                         ) {
                             AppTabRequests(
                                 homeScrollToTopRequests = homeScrollToTopRequests,
                                 searchScrollToTopRequests = searchScrollToTopRequests,
                                 libraryScrollToTopRequests = libraryScrollToTopRequests,
-                                liveTvScrollToTopRequests = liveTvScrollToTopRequests,
                                 settingsRootActionRequests = settingsRootActionRequests,
                             )
                         },
@@ -1827,8 +1747,6 @@ internal fun MainAppContent(
                                 onOpenDownload = ::openDownloadedItem,
                                 onContinueWatchingClick = onContinueWatchingClick,
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
-                                onLiveTvChannelClick = onLiveTvChannelClick,
-                                onLiveTvVodClick = onLiveTvVodClick,
                                 onSwitchProfile = onSwitchProfile,
                                 onEditProfile = pushEditProfile,
                                 onSettingsPageClick = if (useNativeNavigation && !isTabletLayout) {
@@ -2172,7 +2090,6 @@ internal fun MainAppContent(
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     SettingsRouteNavigationBar(
                         isTabletLayout = useTabletFloatingTabBar || maxWidth >= 768.dp,
-                        showLiveTv = showLiveTvInNavigation,
                         backdrop = settingsRouteBarBackdrop,
                         onTabSelected = ::selectTabFromSettingsRoute,
                         onProfileSelected = onNavigationProfileSelected,

@@ -8,7 +8,6 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
@@ -259,11 +258,6 @@ internal enum class SettingsPage(
         category = SettingsCategory.Services,
         parentPage = Integrations,
     ),
-    LiveTv(
-        titleRes = Res.string.compose_settings_page_live_tv,
-        category = SettingsCategory.Services,
-        parentPage = Integrations,
-    ),
     DiscordRpc(
         titleRes = Res.string.compose_settings_page_discord_rpc,
         category = SettingsCategory.Services,
@@ -360,7 +354,6 @@ internal val SettingsPage.icon: ImageVector
         SettingsPage.DebugLogs -> Icons.Default.BugReport
         SettingsPage.Downloads -> Icons.Default.Download
         SettingsPage.Omdb -> Icons.Default.Link
-        SettingsPage.LiveTv -> Icons.Default.LiveTv
         SettingsPage.WebDav -> Icons.Default.FolderShared
         SettingsPage.DiscordRpc -> Icons.Default.Link
     }

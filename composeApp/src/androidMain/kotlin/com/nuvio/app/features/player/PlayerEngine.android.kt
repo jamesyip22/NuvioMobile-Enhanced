@@ -454,8 +454,9 @@ private fun ExoPlayerSurface(
         resolvedMediaItem.isLocalFileSource()
     }
 
-    val extractorsFactory = remember(sourceUrl, liveStream) {
+    val extractorsFactory = remember(sourceUrl, liveStream, isLocalFileSource) {
         DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(isLocalFileSource && !liveStream)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or liveTsExtractorFlags(liveStream),
             )
@@ -636,7 +637,13 @@ private fun ExoPlayerSurface(
             centerMixLevelDbProvider = centerMixLevelDb::get,
             onFfmpegAudioRenderer = ffmpegAudioRenderer::set,
             shouldNormalizeCuePositionProvider = {
-                latestExternalSubtitleMimeType.value == MimeTypes.TEXT_VTT
+                val format = playerViewRef?.player?.currentTracks?.groups
+                    ?.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                    ?.getTrackFormat(0)
+                val isAssTrack = latestExternalSubtitleMimeType.value == MimeTypes.TEXT_SSA ||
+                    format?.sampleMimeType == MimeTypes.TEXT_SSA ||
+                    format?.codecs == MimeTypes.TEXT_SSA
+                !isAssTrack
             },
             shouldStripSdhProvider = { currentSubtitleStyle.stripSdh },
             volumeBoostAudioProcessor = volumeBoostAudioProcessor,
@@ -954,7 +961,11 @@ private fun ExoPlayerSurface(
             getPlayer = { exoPlayer },
             getSubtitleDelayMs = { latestSubtitleDelayMs.value },
             getAudioDelayUs = audioDelayUs::get,
-            presentCues = { cues -> subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA) },
+            presentCues = { cues ->
+                val isAss = sidecarControllerRef?.subtitleMimeType == MimeTypes.TEXT_SSA
+                val normalized = if (isAss) cues else cues.map(::normalizeSubtitleCuePosition)
+                subtitlePresenter.present(normalized, !isAss)
+            },
         ).also { sidecarControllerRef = it }
     }
 
@@ -5304,7 +5315,7 @@ private class CueNormalizingTextOutput(
             }
         }
         if (shouldNormalizeCuePositionProvider()) {
-            processed = normalizeCuePosition(processed)
+            processed = normalizeSubtitleCuePosition(processed)
         }
         if (processed.bitmap != null) {
             val bounds = videoBoundsFractionProvider()
@@ -5330,16 +5341,6 @@ private class CueNormalizingTextOutput(
             builder.setBitmapHeight((cue.bitmapHeight * bounds.height()).coerceIn(0.001f, 0.92f))
         }
         return builder.build()
-    }
-
-    private fun normalizeCuePosition(cue: Cue): Cue {
-        if (cue.bitmap != null || cue.verticalType != Cue.TYPE_UNSET || cue.line == Cue.DIMEN_UNSET) {
-            return cue
-        }
-        return cue.buildUpon()
-            .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
-            .setLineAnchor(Cue.TYPE_UNSET)
-            .build()
     }
 
     private fun fixRtlCueText(cue: Cue): Cue {

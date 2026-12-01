@@ -671,7 +671,7 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     externalSubtitles = DownloadSubtitles.localSubtitles(localFileUri)
     activeSourceUrl = localFileUri
     restartSourceFallback(activeSourceUrl, autoSelection = null)
-    activeSourceAudioUrl = null
+    activeSourceAudioUrl = com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.localAudioUri(localFileUri)
     activeSourceHeaders = emptyMap()
     activeSourceResponseHeaders = emptyMap()
     activeStreamType = null

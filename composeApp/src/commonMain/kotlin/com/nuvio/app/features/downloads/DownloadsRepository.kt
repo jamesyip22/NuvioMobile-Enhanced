@@ -808,7 +808,7 @@ private fun buildFileName(
         title.ifBlank { fallbackTitle }
     }
 
-    val extension = sourceUrl.fileExtensionFromUrl()
+    val extension = if (sourceUrl.isHlsDownloadUrl()) "ts" else sourceUrl.fileExtensionFromUrl()
     return buildString {
         append(baseTitle.sanitizeFileName().ifBlank { "download" }.take(92))
         append('_')
@@ -834,10 +834,17 @@ private fun String.fileExtensionFromUrl(): String {
     }
 }
 
+internal fun String.isHlsDownloadUrl(): Boolean {
+    val normalized = trim().lowercase()
+    if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) return false
+    return normalized.substringBefore('?').substringBefore('#').endsWith(".m3u8") ||
+        normalized.contains(".m3u8?") || normalized.contains(".m3u8#")
+}
+
 internal fun String.isSupportedDownloadUrl(): Boolean {
     val normalized = trim().lowercase()
     if (normalized.startsWith("magnet:")) return false
-    if (normalized.endsWith(".m3u8") || normalized.contains(".m3u8?")) return false
+    // HLS (.m3u8) is now supported — handled by the HLS segment downloader.
     if (normalized.endsWith(".mpd") || normalized.contains(".mpd?")) return false
     if (normalized.endsWith(".torrent") || normalized.contains(".torrent?")) return false
     return normalized.startsWith("http://") || normalized.startsWith("https://")

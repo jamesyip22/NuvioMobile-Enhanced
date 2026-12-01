@@ -4,7 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.foundation.lazy.LazyListScope
@@ -12,13 +11,11 @@ import com.nuvio.app.features.discord.DiscordRpcPlatform
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_settings_page_debrid
 import nuvio.composeapp.generated.resources.compose_settings_page_discord_rpc
-import nuvio.composeapp.generated.resources.compose_settings_page_live_tv
 import nuvio.composeapp.generated.resources.compose_settings_page_mdblist_ratings
 import nuvio.composeapp.generated.resources.compose_settings_page_omdb
 import nuvio.composeapp.generated.resources.compose_settings_page_tmdb_enrichment
 import nuvio.composeapp.generated.resources.settings_integrations_debrid_description
 import nuvio.composeapp.generated.resources.settings_integrations_discord_description
-import nuvio.composeapp.generated.resources.settings_integrations_live_tv_description
 import nuvio.composeapp.generated.resources.settings_integrations_mdblist_description
 import nuvio.composeapp.generated.resources.settings_integrations_omdb_description
 import nuvio.composeapp.generated.resources.settings_integrations_section_title
@@ -36,7 +33,6 @@ internal fun LazyListScope.integrationsContent(
     onTmdbClick: () -> Unit,
     onMdbListClick: () -> Unit,
     onOmdbClick: () -> Unit,
-    onLiveTvClick: () -> Unit,
     onDiscordClick: () -> Unit,
     onUsenetClick: () -> Unit,
     onWebDavClick: () -> Unit,
@@ -95,14 +91,6 @@ internal fun LazyListScope.integrationsContent(
                     icon = Icons.Rounded.Theaters,
                     isTablet = isTablet,
                     onClick = onOmdbClick,
-                )
-                SettingsGroupDivider(isTablet = isTablet)
-                SettingsNavigationRow(
-                    title = stringResource(Res.string.compose_settings_page_live_tv),
-                    description = stringResource(Res.string.settings_integrations_live_tv_description),
-                    icon = Icons.Rounded.LiveTv,
-                    isTablet = isTablet,
-                    onClick = onLiveTvClick,
                 )
                 if (DiscordRpcPlatform.isSupported) {
                     SettingsGroupDivider(isTablet = isTablet)

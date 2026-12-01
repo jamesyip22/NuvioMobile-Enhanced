@@ -45,12 +45,6 @@ import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.features.home.SyncHomeCatalogPayload
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
 import com.nuvio.app.features.library.LibraryDisplaySettingsStorage
-import com.nuvio.app.features.livetv.LiveTvEpgSource
-import com.nuvio.app.features.livetv.LiveTvPlaylist
-import com.nuvio.app.features.livetv.LiveTvPlaylistType
-import com.nuvio.app.features.livetv.LiveTvRepository
-import com.nuvio.app.features.livetv.LiveTvStalkerSettings
-import com.nuvio.app.features.livetv.LiveTvXtreamSettings
 import com.nuvio.app.features.mdblist.MdbListMetadataService
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsStorage
@@ -164,7 +158,6 @@ internal object SettingsConfigTransfer {
                     put("p2p", exportP2pSettings())
                     put("discord_rpc", exportDiscordSettings(includeCredentials))
                     if (includeCredentials) {
-                        put("live_tv", exportLiveTvSettings())
                         put("addons", exportAddons())
                     }
                     if (AppFeaturePolicy.pluginsEnabled) {
@@ -278,7 +271,6 @@ internal object SettingsConfigTransfer {
         section("general") { value -> importGeneralSettings(value.jsonObject) }
         section("p2p") { value -> importP2pSettings(value.jsonObject) }
         section("discord_rpc") { value -> importDiscordSettings(value.jsonObject) }
-        section("live_tv") { value -> importLiveTvSettings(value.jsonObject) }
         section("addons") { value -> importAddons(value as JsonArray) }
         if (AppFeaturePolicy.pluginsEnabled) {
             section("plugins") { value -> importPlugins(value.jsonObject) }
@@ -310,7 +302,6 @@ internal object SettingsConfigTransfer {
         DnsSettingsRepository.ensureLoaded()
         P2pSettingsRepository.ensureLoaded()
         DiscordRpcRepository.ensureLoaded()
-        LiveTvRepository.ensureLoaded()
     }
 
     private fun exportPayload(payload: String?): JsonElement =
@@ -536,117 +527,6 @@ internal object SettingsConfigTransfer {
             DiscordRpcRepository.setApplicationId(settings.applicationId)
         }
         DiscordRpcRepository.setEnabled(settings.enabled)
-    }
-
-    private fun exportLiveTvSettings(): JsonObject {
-        val state = LiveTvRepository.uiState.value
-        return buildJsonObject {
-            put("navigation_enabled", state.isNavigationEnabled)
-            put("epg_auto_detect_enabled", state.isEpgAutoDetectEnabled)
-            put(
-                "playlists",
-                buildJsonArray {
-                    state.playlists.forEach { playlist ->
-                        add(
-                            buildJsonObject {
-                                put("name", playlist.name)
-                                put("type", playlist.type.name)
-                                put("source", playlist.source)
-                                put("enabled", playlist.isEnabled)
-                            },
-                        )
-                    }
-                },
-            )
-            put(
-                "epg_sources",
-                buildJsonArray {
-                    state.epgSources.forEach { source ->
-                        add(
-                            buildJsonObject {
-                                put("name", source.name)
-                                put("url", source.url)
-                                put("enabled", source.isEnabled)
-                            },
-                        )
-                    }
-                },
-            )
-            state.stalkerSettings.takeIf { it.isConfigured }?.let { stalker ->
-                put(
-                    "stalker",
-                    buildJsonObject {
-                        put("portal_url", stalker.portalUrl)
-                        put("mac_address", stalker.macAddress)
-                        put("username", stalker.username)
-                        put("password", stalker.password)
-                        put("enabled", stalker.isEnabled)
-                    },
-                )
-            }
-            state.xtreamSettings.takeIf { it.isConfigured }?.let { xtream ->
-                put(
-                    "xtream",
-                    buildJsonObject {
-                        put("server_url", xtream.serverUrl)
-                        put("username", xtream.username)
-                        put("password", xtream.password)
-                        put("enabled", xtream.isEnabled)
-                    },
-                )
-            }
-        }
-    }
-
-    private fun importLiveTvSettings(payload: JsonObject) {
-        payload.objects("playlists").forEach { item ->
-            val source = item.string("source")?.trim()?.takeIf(String::isNotEmpty) ?: return@forEach
-            val type = LiveTvPlaylistType.entries.firstOrNull { it.name == item.string("type") } ?: LiveTvPlaylistType.Url
-            val name = item.string("name")?.trim()?.takeIf(String::isNotEmpty)
-            val matches: (LiveTvPlaylist) -> Boolean = { playlist ->
-                playlist.type == type && playlist.source.trim().equals(source, ignoreCase = type == LiveTvPlaylistType.Url)
-            }
-            if (LiveTvRepository.uiState.value.playlists.none(matches)) {
-                when (type) {
-                    LiveTvPlaylistType.Url -> LiveTvRepository.addPlaylistUrl(name, source)
-                    LiveTvPlaylistType.LocalFile -> LiveTvRepository.addLocalPlaylist(name, null, source)
-                }
-            }
-            val enabled = item.boolean("enabled") ?: true
-            LiveTvRepository.uiState.value.playlists.lastOrNull(matches)
-                ?.takeIf { it.isEnabled != enabled }
-                ?.let { LiveTvRepository.setPlaylistEnabled(it.id, enabled) }
-        }
-        payload.objects("epg_sources").forEach { item ->
-            val url = item.string("url")?.trim()?.takeIf(String::isNotEmpty) ?: return@forEach
-            val matches: (LiveTvEpgSource) -> Boolean = { it.url.equals(url, ignoreCase = true) }
-            if (LiveTvRepository.uiState.value.epgSources.none(matches)) {
-                LiveTvRepository.addEpgSource(item.string("name"), url)
-            }
-            val enabled = item.boolean("enabled") ?: true
-            LiveTvRepository.uiState.value.epgSources.firstOrNull(matches)
-                ?.takeIf { it.isEnabled != enabled }
-                ?.let { LiveTvRepository.setEpgSourceEnabled(it.id, enabled) }
-        }
-        (payload["stalker"] as? JsonObject)?.let { stalker ->
-            LiveTvStalkerSettings(
-                portalUrl = stalker.string("portal_url").orEmpty(),
-                macAddress = stalker.string("mac_address").orEmpty(),
-                username = stalker.string("username").orEmpty(),
-                password = stalker.string("password").orEmpty(),
-                isEnabled = stalker.boolean("enabled") ?: true,
-            ).takeIf { it.isConfigured }?.let(LiveTvRepository::saveStalkerSettings)
-        }
-        (payload["xtream"] as? JsonObject)?.let { xtream ->
-            LiveTvXtreamSettings(
-                serverUrl = xtream.string("server_url").orEmpty(),
-                username = xtream.string("username").orEmpty(),
-                password = xtream.string("password").orEmpty(),
-                isEnabled = xtream.boolean("enabled") ?: true,
-            ).takeIf { it.isConfigured }?.let(LiveTvRepository::saveXtreamSettings)
-        }
-        payload.boolean("epg_auto_detect_enabled")?.let(LiveTvRepository::setEpgAutoDetectEnabled)
-        payload.boolean("navigation_enabled")?.let(LiveTvRepository::setNavigationEnabled)
     }
 
     private fun exportAddons(): JsonArray = buildJsonArray {

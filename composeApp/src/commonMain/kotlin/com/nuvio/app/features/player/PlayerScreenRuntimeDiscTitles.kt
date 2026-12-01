@@ -10,7 +10,6 @@ internal fun PlayerScreenRuntime.openDiscTitlesPanel() {
     showChaptersPanel = false
     showQualityPanel = false
     showSpeedPanel = false
-    showLiveChannelsPanel = false
     controlsVisible = false
     playerController?.loadDiscTitleDetails()
 }

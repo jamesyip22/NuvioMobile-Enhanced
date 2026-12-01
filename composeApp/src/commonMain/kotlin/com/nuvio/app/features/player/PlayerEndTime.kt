@@ -12,12 +12,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvioTypeScale
-import com.nuvio.app.features.livetv.formatLiveTvEpgTime
 import kotlinx.coroutines.delay
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_ends_at
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 @Composable
 internal fun PlayerEndTimeLabel(
@@ -43,7 +45,7 @@ internal fun PlayerEndTimeLabel(
     val nowMs = pausedTick.let { Clock.System.now().toEpochMilliseconds() }
     val endAtMs = nowMs + (remainingMs / speed).toLong()
     Text(
-        text = stringResource(Res.string.compose_player_ends_at, formatLiveTvEpgTime(endAtMs)),
+        text = stringResource(Res.string.compose_player_ends_at, formatEndTimeClock(endAtMs)),
         style = MaterialTheme.nuvioTypeScale.labelSm.copy(
             fontSize = metrics.metadataSize,
             fontWeight = FontWeight.Medium,
@@ -52,4 +54,9 @@ internal fun PlayerEndTimeLabel(
         maxLines = 1,
         modifier = modifier.padding(horizontal = PlayerTimelineContentInset, vertical = 2.dp),
     )
+}
+
+private fun formatEndTimeClock(epochMillis: Long): String {
+    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${dateTime.hour.toString().padStart(2, '0')}:${dateTime.minute.toString().padStart(2, '0')}"
 }

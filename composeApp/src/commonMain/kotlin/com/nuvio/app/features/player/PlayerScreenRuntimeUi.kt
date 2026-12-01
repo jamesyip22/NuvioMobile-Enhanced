@@ -59,9 +59,6 @@ import com.nuvio.app.features.ratings.rememberCanRate
 import com.nuvio.app.features.ratings.rememberUserRating
 import com.nuvio.app.features.ratings.toUserRatingTarget
 import com.nuvio.app.features.tracking.TrackingRatingTarget
-import com.nuvio.app.features.livetv.LiveTvRepository
-import com.nuvio.app.features.livetv.currentProgram
-import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -519,18 +516,6 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     val userRatingTarget = currentUserRatingTarget()
     val canRate = rememberCanRate(userRatingTarget)
     val userRating = rememberUserRating(userRatingTarget.takeIf { canRate })
-    val liveTvEpgNowMillis = rememberLiveTvEpgNowMillis()
-    LaunchedEffect(isLiveTvPlayback) {
-        if (isLiveTvPlayback) LiveTvRepository.ensureChannelsLoaded()
-    }
-    val liveTvEpgState by LiveTvRepository.uiState.collectAsStateWithLifecycle()
-    val liveTvNowProgramTitle = if (isLiveTvPlayback) {
-        activeVideoId?.let { channelId -> liveTvEpgState.epgPrograms[channelId] }
-            ?.currentProgram(liveTvEpgNowMillis)
-            ?.title
-    } else {
-        null
-    }
     val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val partyActive = partyState.party != null
     val playerBadges = rememberPlayerBadges()
@@ -563,7 +548,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             titleLogo = playerTitleLogo,
             showTitleLogo = showPlayerTitleLogo,
             streamTitle = activeStreamTitle,
-            providerName = liveTvNowProgramTitle?.let { programTitle -> "$activeProviderName · $programTitle" } ?: activeProviderName,
+            providerName = activeProviderName,
             seasonNumber = activeSeasonNumber,
             episodeNumber = activeEpisodeNumber,
             episodeTitle = activeEpisodeTitle,
@@ -707,11 +692,6 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             onDiscTitlesClick = if (!isLiveTvPlayback && playbackSnapshot.discTitles.size > 1) {
                 {
                     openDiscTitlesPanel()
-                }
-            } else null,
-            onLiveChannelsClick = if (isLiveTvPlayback) {
-                {
-                    showLiveChannelsPanel = true
                 }
             } else null,
             qualityLabel = playerQualityControlLabel(),
@@ -1191,14 +1171,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onSourcesPanelDismissed = {
             showSourcesPanel = false
             PlayerStreamsRepository.stopSourcesLoading()
-            controlsVisible = true
-        },
-        showLiveChannelsPanel = showLiveChannelsPanel,
-        liveTvChannels = liveTvUiState.channels,
-        activeLiveChannelId = activeVideoId,
-        onLiveChannelSelected = { channel -> switchToLiveChannel(channel) },
-        onLiveChannelsPanelDismissed = {
-            showLiveChannelsPanel = false
             controlsVisible = true
         },
         isSeries = isSeries,

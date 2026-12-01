@@ -48,7 +48,6 @@ import com.nuvio.app.core.ui.glass.LiquidGlassStyle
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_nav_home
 import nuvio.composeapp.generated.resources.compose_nav_library
-import nuvio.composeapp.generated.resources.compose_nav_live_tv
 import nuvio.composeapp.generated.resources.compose_nav_profile
 import nuvio.composeapp.generated.resources.compose_nav_search
 import nuvio.composeapp.generated.resources.sidebar_library
@@ -70,7 +69,6 @@ internal fun MainTabsDestination(
     useNativeTabBar: Boolean,
     liquidGlassNativeTabBarSupported: Boolean,
     liquidGlassNativeTabBarEnabled: Boolean,
-    showLiveTvInNavigation: Boolean,
     requests: AppTabRequests,
     state: AppTabState,
     actions: (isTabletLayout: Boolean) -> AppTabActions,
@@ -110,7 +108,6 @@ internal fun MainTabsDestination(
         val navBarBackdrop = if (floatingBarVisible) rememberNuvioBackdrop() else null
         val floatingNavigationItems = mainFloatingNavigationItems(
             highlightedTab = highlightedTab,
-            showLiveTv = showLiveTvInNavigation,
             onTabSelected = onTabSelected,
             onProfileSelected = onProfileSelected,
             onAddProfileRequested = onAddProfileRequested,
@@ -128,7 +125,6 @@ internal fun MainTabsDestination(
                 if (tabsRouteActive && !isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.CLASSIC) {
                     MainClassicNavigationBar(
                         highlightedTab = highlightedTab,
-                        showLiveTv = showLiveTvInNavigation,
                         onTabSelected = onTabSelected,
                         onProfileSelected = onProfileSelected,
                         onAddProfileRequested = onAddProfileRequested,
@@ -173,7 +169,6 @@ internal fun MainTabsDestination(
                 if (isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.CLASSIC) {
                     TabletFloatingTopBar(
                         selectedTab = highlightedTab,
-                        showLiveTv = showLiveTvInNavigation,
                         onTabSelected = onTabSelected,
                         onProfileSelected = onProfileSelected,
                         onAddProfileRequested = onAddProfileRequested,
@@ -247,7 +242,6 @@ private fun MainFloatingNavigationBar(
 @Composable
 internal fun mainFloatingNavigationItems(
     highlightedTab: AppScreenTab,
-    showLiveTv: Boolean,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
@@ -278,16 +272,6 @@ internal fun mainFloatingNavigationItems(
             label = stringResource(Res.string.compose_nav_library),
         ),
     )
-    if (showLiveTv) {
-        add(
-            FloatingNavigationItem(
-                selected = highlightedTab == AppScreenTab.LiveTv,
-                onClick = { onTabSelected(AppScreenTab.LiveTv) },
-                icon = Icons.Filled.Tv,
-                label = stringResource(Res.string.compose_nav_live_tv),
-            ),
-        )
-    }
     add(
         FloatingNavigationItem(
             selected = highlightedTab == AppScreenTab.Settings,
@@ -311,7 +295,6 @@ internal fun mainFloatingNavigationItems(
 @Composable
 internal fun MainClassicNavigationBar(
     highlightedTab: AppScreenTab,
-    showLiveTv: Boolean,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
@@ -336,14 +319,6 @@ internal fun MainClassicNavigationBar(
             icon = Res.drawable.sidebar_library,
             contentDescription = stringResource(Res.string.compose_nav_library),
         )
-        if (showLiveTv) {
-            NavItem(
-                selected = highlightedTab == AppScreenTab.LiveTv,
-                onClick = { onTabSelected(AppScreenTab.LiveTv) },
-                icon = Icons.Filled.Tv,
-                contentDescription = stringResource(Res.string.compose_nav_live_tv),
-            )
-        }
         NavItem(
             selected = highlightedTab == AppScreenTab.Settings,
             onClick = { onTabSelected(AppScreenTab.Settings) },
@@ -361,7 +336,6 @@ internal fun MainClassicNavigationBar(
 @Composable
 internal fun BoxScope.SettingsRouteNavigationBar(
     isTabletLayout: Boolean,
-    showLiveTv: Boolean,
     backdrop: Backdrop?,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
@@ -389,7 +363,6 @@ internal fun BoxScope.SettingsRouteNavigationBar(
             SideEffect { onBottomOverlayChanged(0.dp) }
             TabletFloatingTopBar(
                 selectedTab = highlightedTab,
-                showLiveTv = showLiveTv,
                 onTabSelected = onTabSelected,
                 onProfileSelected = onProfileSelected,
                 onAddProfileRequested = onAddProfileRequested,
@@ -404,7 +377,6 @@ internal fun BoxScope.SettingsRouteNavigationBar(
             ) {
                 MainClassicNavigationBar(
                     highlightedTab = highlightedTab,
-                    showLiveTv = showLiveTv,
                     onTabSelected = onTabSelected,
                     onProfileSelected = onProfileSelected,
                     onAddProfileRequested = onAddProfileRequested,
@@ -417,7 +389,6 @@ internal fun BoxScope.SettingsRouteNavigationBar(
             FloatingNavigationBar(
                 items = mainFloatingNavigationItems(
                     highlightedTab = highlightedTab,
-                    showLiveTv = showLiveTv,
                     onTabSelected = onTabSelected,
                     onProfileSelected = onProfileSelected,
                     onAddProfileRequested = onAddProfileRequested,

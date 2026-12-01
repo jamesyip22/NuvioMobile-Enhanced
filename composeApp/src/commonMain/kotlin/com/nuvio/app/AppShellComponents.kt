@@ -74,9 +74,6 @@ import com.nuvio.app.features.library.LibraryScreen
 import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.downloads.DownloadItem
-import com.nuvio.app.features.livetv.LiveTvChannel
-import com.nuvio.app.features.livetv.LiveTvScreen
-import com.nuvio.app.features.livetv.LiveTvVodPlayback
 import com.nuvio.app.features.profiles.AvatarRepository
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileBackgroundBackdrop
@@ -97,7 +94,6 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.app_brand_name
 import nuvio.composeapp.generated.resources.compose_nav_home
 import nuvio.composeapp.generated.resources.compose_nav_library
-import nuvio.composeapp.generated.resources.compose_nav_live_tv
 import nuvio.composeapp.generated.resources.compose_nav_profile
 import nuvio.composeapp.generated.resources.compose_nav_search
 import nuvio.composeapp.generated.resources.sidebar_library
@@ -140,7 +136,6 @@ internal data class AppTabRequests(
     val homeScrollToTopRequests: Flow<Unit>,
     val searchScrollToTopRequests: Flow<Unit>,
     val libraryScrollToTopRequests: Flow<Unit>,
-    val liveTvScrollToTopRequests: Flow<Unit>,
     val settingsRootActionRequests: Flow<Unit>,
 )
 
@@ -158,8 +153,6 @@ internal data class AppTabActions(
     val onOpenDownload: ((DownloadItem) -> Unit)? = null,
     val onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
-    val onLiveTvChannelClick: (LiveTvChannel) -> Unit = {},
-    val onLiveTvVodClick: (LiveTvVodPlayback) -> Unit = {},
     val onSwitchProfile: (() -> Unit)? = null,
     val onEditProfile: (() -> Unit)? = null,
     val onSettingsPageClick: ((pageName: String, title: String) -> Unit)? = null,
@@ -247,14 +240,6 @@ internal fun AppTabHost(
                 )
             }
 
-            AppScreenTab.LiveTv -> {
-                LiveTvScreen(
-                    scrollToTopRequests = requests.liveTvScrollToTopRequests,
-                    onChannelClick = actions.onLiveTvChannelClick,
-                    onVodClick = actions.onLiveTvVodClick,
-                )
-            }
-
             AppScreenTab.Settings -> {
                 SettingsScreen(
                     modifier = Modifier.fillMaxSize(),
@@ -289,7 +274,6 @@ internal fun AppTabHost(
 @Composable
 internal fun TabletFloatingTopBar(
     selectedTab: AppScreenTab,
-    showLiveTv: Boolean,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
@@ -367,25 +351,6 @@ internal fun TabletFloatingTopBar(
                         )
                     },
                 )
-                if (showLiveTv) {
-                    TabletTopPillItem(
-                        label = stringResource(Res.string.compose_nav_live_tv),
-                        selected = selectedTab == AppScreenTab.LiveTv,
-                        onClick = { onTabSelected(AppScreenTab.LiveTv) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Tv,
-                                contentDescription = stringResource(Res.string.compose_nav_live_tv),
-                                modifier = Modifier.size(18.dp),
-                                tint = if (selectedTab == AppScreenTab.LiveTv) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        },
-                    )
-                }
                 Surface(
                     color = if (selectedTab == AppScreenTab.Settings) {
                         tokens.colors.overlaySelected

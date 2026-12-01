@@ -70,13 +70,13 @@ jobs:
       - name: Rename APK
         run: |
           cp androidApp/build/outputs/apk/full/release/androidApp-full-arm64-v8a-release.apk \
-             Nuvio-HLS-arm64-v8a-release.apk
+             "Nuvio-HLS-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
           name: Nuvio-HLS-${{ steps.ver.outputs.tag }}
-          path: Nuvio-HLS-arm64-v8a-release.apk
+          path: Nuvio-HLS-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk
           retention-days: 14
 
       - name: Publish GitHub Release
@@ -85,5 +85,5 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "Nuvio HLS ${{ steps.ver.outputs.tag }}"
           body: "Automated personal HLS build from `personal/hls` (${{ github.sha }})."
-          files: Nuvio-HLS-arm64-v8a-release.apk
+          files: Nuvio-HLS-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk
           target_commitish: ${{ github.sha }}

@@ -30,7 +30,6 @@ internal fun PlayerScreenRuntime.openChaptersPanel() {
     showEpisodesPanel = false
     showQualityPanel = false
     showSpeedPanel = false
-    showLiveChannelsPanel = false
     controlsVisible = false
 }
 

@@ -135,6 +135,24 @@ internal object AndroidDownloadExport {
         }
     }
 
+    fun hlsAudioFile(contentUri: String): File {
+        val key = MessageDigest.getInstance("SHA-256").digest(contentUri.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(File(context.filesDir, "download-audio"), "$key.audio.ts")
+    }
+
+    fun moveHlsAudio(privateVideo: File, contentUri: String) {
+        val from = File(privateVideo.path + ".audio.ts")
+        if (!from.isFile) return
+        val to = hlsAudioFile(contentUri)
+        to.delete()
+        to.parentFile?.mkdirs()
+        if (!from.renameTo(to)) {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }
+    }
+
     fun treeDocumentUri(treeUri: String): Uri? = runCatching {
         val uri = Uri.parse(treeUri)
         DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))

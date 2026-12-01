@@ -37,6 +37,7 @@ import com.nuvio.app.features.downloads.hls.AndroidHlsAesCipher
 import com.nuvio.app.features.downloads.hls.AndroidHlsCheckpointStore
 import com.nuvio.app.features.downloads.hls.AndroidHlsOutputSink
 import com.nuvio.app.features.downloads.hls.AndroidHlsSegmentFetcher
+import com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage
 import com.nuvio.app.features.downloads.hls.runHlsDownload
 import com.nuvio.app.features.downloads.hls.sanitizeHlsRequestHeaders
 import okhttp3.ConnectionPool
@@ -170,9 +171,13 @@ internal class AndroidDownloadScheduler(val context: Context) {
             lock(fileName).withLock {
                 if (store.get(fileName) == null) {
                     File(directory, "$fileName.part").delete()
+                    File(directory, "$fileName.audio.part").delete()
                     File(directory, "$fileName.hls.json").delete()  // HLS checkpoint
+                    File(directory, "$fileName.audio.hls.json").delete()  // HLS audio checkpoint
                     transfer?.partialDocumentUri?.let(AndroidDownloadExport::delete)
-                    DownloadSubtitleStorage(File(directory, fileName).toURI().toString()).remove()
+                    val videoUri = File(directory, fileName).toURI().toString()
+                    DownloadSubtitleStorage(videoUri).remove()
+                    HlsSidecarAudioStorage.remove(videoUri)
                 }
             }
         }
@@ -235,6 +240,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             // ---- HLS branch -------------------------------------------------------
             if (transfer.item.sourceUrl.isHlsDownloadUrl()) {
                 val partialFile = File(directory, "$fileName.part")
+                val audioPartialFile = File(directory, "$fileName.audio.part")
                 val checkpointStore = AndroidHlsCheckpointStore(directory)
                 val fetcher = AndroidHlsSegmentFetcher(
                     client = client,
@@ -246,6 +252,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     headers = transfer.item.sourceHeaders,
                     fileName = fileName,
                     sink = AndroidHlsOutputSink(partialFile),
+                    audioSink = AndroidHlsOutputSink(audioPartialFile),
                     fetcher = fetcher,
                     aesCipher = AndroidHlsAesCipher,
                     checkpointStore = checkpointStore,
@@ -276,6 +283,16 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 if (!destination.isFile && !partialFile.renameTo(destination)) {
                     throw IOException("Could not finalize the HLS downloaded file")
                 }
+                if (audioPartialFile.isFile && audioPartialFile.length() > 0L) {
+                    val audioDest = HlsSidecarAudioStorage.privateAudioFile(destination)
+                    audioDest.delete()
+                    if (!audioPartialFile.renameTo(audioDest)) {
+                        audioPartialFile.copyTo(audioDest, overwrite = true)
+                        audioPartialFile.delete()
+                    }
+                } else {
+                    audioPartialFile.delete()
+                }
                 val bytes = destination.length()
                 val exportFolder = transfer.exportTreeUri?.let { treeUri ->
                     AndroidDownloadExport.writableFolder(treeUri).also {
@@ -286,6 +303,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 val completed = updateActive(transfer) { current ->
                     if (exportedUri != null) {
                         AndroidDownloadExport.moveSubtitles(destination, exportedUri)
+                        AndroidDownloadExport.moveHlsAudio(destination, exportedUri)
                         destination.delete()
                     }
                     current.copy(item = current.item.copy(

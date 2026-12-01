@@ -258,6 +258,58 @@ class AndroidHlsDownloadTest {
             assertFalse(checkpointFile.exists())
         }
     }
+
+    @Test
+    fun separateAudioRenditionDownloadsToAudioSink(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val master = """
+                #EXTM3U
+                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="${server.url("/audio.m3u8")}"
+                #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,AUDIO="aud"
+                ${server.url("/video.m3u8")}
+            """.trimIndent()
+            val videoPlaylist = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:9.0,\n${server.url("/v0.ts")}\n#EXT-X-ENDLIST\n"
+            val audioPlaylist = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:9.0,\n${server.url("/a0.ts")}\n#EXT-X-ENDLIST\n"
+
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = when (request.path) {
+                    "/master.m3u8" -> MockResponse().setBody(master)
+                    "/video.m3u8" -> MockResponse().setBody(videoPlaylist)
+                    "/audio.m3u8" -> MockResponse().setBody(audioPlaylist)
+                    "/v0.ts" -> MockResponse().setBody("VIDEO0")
+                    "/a0.ts" -> MockResponse().setBody("AUDIO0")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+
+            val dir = temporary.newFolder()
+            val videoFile = File(dir, "movie.ts")
+            val audioFile = File(dir, "movie.ts.audio.ts")
+            runHlsDownload(
+                sourceUrl = server.url("/master.m3u8").toString(),
+                headers = emptyMap(),
+                fileName = "movie.ts",
+                sink = AndroidHlsOutputSink(videoFile),
+                audioSink = AndroidHlsOutputSink(audioFile),
+                fetcher = AndroidHlsSegmentFetcher(downloadHttpClientForTest(), emptyMap()),
+                aesCipher = AndroidHlsAesCipher,
+                checkpointStore = AndroidHlsCheckpointStore(dir),
+                preferredResolution = DownloadPreferredResolution.P1080,
+                onProgress = { _, _, _ -> },
+            )
+
+            assertEquals("VIDEO0", videoFile.readText())
+            assertEquals("AUDIO0", audioFile.readText())
+            assertFalse(File(dir, "movie.ts.hls.json").exists())
+            assertFalse(File(dir, "movie.ts.audio.hls.json").exists())
+            assertEquals(
+                audioFile.toURI().toString(),
+                HlsSidecarAudioStorage.localAudioUri(videoFile.toURI().toString()),
+            )
+            HlsSidecarAudioStorage.remove(videoFile.toURI().toString())
+            assertFalse(audioFile.exists())
+        }
+    }
 }
 
 /** Create a fresh OkHttpClient for tests (avoid sharing connection pool). */

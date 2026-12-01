@@ -189,6 +189,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
+        com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.remove(localFileUri)
         return resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
             val path = localFileUri.toLocalPath() ?: return@withAccess false
             if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
@@ -196,6 +197,7 @@ internal actual object DownloadsPlatformDownloader {
             }
 
             val fileName = path.substringAfterLast('/').takeIf { it.isNotBlank() } ?: return@withAccess false
+            removePathIfExists("$downloadsDirectory/$fileName.audio.ts")
             removePathIfExists("$downloadsDirectory/$fileName")
         }
     }
@@ -205,11 +207,14 @@ internal actual object DownloadsPlatformDownloader {
             val destinationPath = "$downloadsDirectory/$destinationFileName"
             NSURL.fileURLWithPath(destinationPath).absoluteString?.let { uri ->
                 DownloadSubtitleStorage(uri).remove()
+                com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.remove(uri)
             }
             IosBackgroundDownloadCoordinator.discardResumeData(destinationFileName)
             // Also cancel and remove any active HLS download
             hlsDownloadJobs.remove(destinationFileName)?.cancel()
             IosHlsCheckpointStore(downloadsDirectory).delete(destinationFileName)
+            IosHlsCheckpointStore(downloadsDirectory).delete("$destinationFileName.audio")
+            removePathIfExists("$destinationPath.audio.part")
             removePathIfExists("$destinationPath.part")
         }
 
@@ -292,6 +297,7 @@ private fun startHlsDownload(
                 .withAccess { dir ->
                     Triple("$dir/$fileName.part", "$dir/$fileName", dir)
                 } ?: throw java.io.IOException("Downloads directory unavailable")
+            val audioPartPath = "$downloadsDir/$fileName.audio.part"
 
             var lastProgressAt = 0.0
 
@@ -300,6 +306,7 @@ private fun startHlsDownload(
                 headers = request.item.sourceHeaders,
                 fileName = fileName,
                 sink = IosHlsOutputSink(partPath),
+                audioSink = IosHlsOutputSink(audioPartPath),
                 fetcher = IosHlsSegmentFetcher(sanitizeHlsRequestHeaders(request.item.sourceHeaders)),
                 aesCipher = IosHlsAesCipher,
                 checkpointStore = IosHlsCheckpointStore(downloadsDir),
@@ -329,6 +336,18 @@ private fun startHlsDownload(
                     error = err.ptr,
                 )
                 err.value?.let { throw java.io.IOException("Could not finalize HLS file: ${it.localizedDescription}") }
+            }
+            val audioSize = NSFileManager.defaultManager
+                .attributesOfItemAtPath(audioPartPath, error = null)
+                ?.get("NSFileSize") as? Long ?: 0L
+            if (audioSize > 0L) {
+                val audioDestPath = com.nuvio.app.features.downloads.hls.HlsSidecarAudioStorage.privateAudioPath(destinationPath)
+                if (NSFileManager.defaultManager.fileExistsAtPath(audioDestPath)) {
+                    NSFileManager.defaultManager.removeItemAtPath(audioDestPath, error = null)
+                }
+                NSFileManager.defaultManager.moveItemAtPath(srcPath = audioPartPath, toPath = audioDestPath, error = null)
+            } else {
+                removePathIfExists(audioPartPath)
             }
 
             val finalUri = NSURL.fileURLWithPath(destinationPath).absoluteString

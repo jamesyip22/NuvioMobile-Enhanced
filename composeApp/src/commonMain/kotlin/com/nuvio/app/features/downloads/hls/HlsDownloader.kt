@@ -95,57 +95,112 @@ internal suspend fun runHlsDownload(
     maxConcurrentSegments: Int = 3,
     onProgress: HlsProgressCallback,
     onPlaylistResolved: (variantUrl: String) -> Unit = {},
+    audioSink: HlsOutputSink? = null,
 ) {
     // ---- Step 1: Resolve the variant URL (master → media, or already a media playlist) ----
     val masterContent = fetcher.fetch(sourceUrl, headers)
     val masterText = masterContent.decodeToString()
 
     val variantUrl: String
+    val audioUrl: String?
     if (masterText.contains("#EXT-X-STREAM-INF")) {
-        // It's a master playlist
         val masterResult = HlsPlaylistParser.parseMaster(masterText, sourceUrl, preferredResolution)
         variantUrl = masterResult.variantUrl
-        // Note: audio-only renditions (masterResult.audioUrl) are out of scope for MVP
+        audioUrl = masterResult.audioUrl
     } else {
-        // Already a media playlist
         variantUrl = sourceUrl
+        audioUrl = null
     }
     onPlaylistResolved(variantUrl)
 
-    // ---- Step 2: Check for an existing checkpoint ----
-    val existingCheckpoint = checkpointStore.load(fileName)
+    // ---- Step 2: Fetch and parse the media playlist(s) ----
+    val videoPlaylist = HlsPlaylistParser.parseMedia(fetcher.fetch(variantUrl, headers).decodeToString(), variantUrl)
+    val audioPlaylist = if (audioUrl != null && audioSink != null) {
+        HlsPlaylistParser.parseMedia(fetcher.fetch(audioUrl, headers).decodeToString(), audioUrl)
+    } else {
+        null
+    }
+
+    val totalVideoSegments = videoPlaylist.segments.count { !it.isInitSegment }
+    val totalAudioSegments = audioPlaylist?.segments?.count { !it.isInitSegment } ?: 0
+    val totalCombinedSegments = totalVideoSegments + totalAudioSegments
+
+    // ---- Step 3: Download video (and optional separate audio rendition) ----
+    val videoBytes = downloadHlsMediaPlaylist(
+        playlistUrl = variantUrl,
+        playlist = videoPlaylist,
+        headers = headers,
+        checkpointKey = fileName,
+        sink = sink,
+        fetcher = fetcher,
+        aesCipher = aesCipher,
+        checkpointStore = checkpointStore,
+        maxConcurrentSegments = maxConcurrentSegments,
+        onProgress = { completed, _, bytes ->
+            onProgress(completed, totalCombinedSegments, bytes)
+        },
+    )
+
+    if (audioUrl != null && audioPlaylist != null && audioSink != null) {
+        downloadHlsMediaPlaylist(
+            playlistUrl = audioUrl,
+            playlist = audioPlaylist,
+            headers = headers,
+            checkpointKey = "$fileName.audio",
+            sink = audioSink,
+            fetcher = fetcher,
+            aesCipher = aesCipher,
+            checkpointStore = checkpointStore,
+            maxConcurrentSegments = maxConcurrentSegments,
+            onProgress = { completed, _, bytes ->
+                onProgress(totalVideoSegments + completed, totalCombinedSegments, videoBytes + bytes)
+            },
+        )
+    }
+
+    // Download complete — delete checkpoints.
+    checkpointStore.delete(fileName)
+    if (audioPlaylist != null) {
+        checkpointStore.delete("$fileName.audio")
+    }
+}
+
+private suspend fun downloadHlsMediaPlaylist(
+    playlistUrl: String,
+    playlist: HlsMediaPlaylist,
+    headers: Map<String, String>,
+    checkpointKey: String,
+    sink: HlsOutputSink,
+    fetcher: HlsSegmentFetcher,
+    aesCipher: HlsAesCipher,
+    checkpointStore: HlsCheckpointStore,
+    maxConcurrentSegments: Int,
+    onProgress: HlsProgressCallback,
+): Long {
+    val existingCheckpoint = checkpointStore.load(checkpointKey)
     val resumeFromSegment: Int
-    if (existingCheckpoint != null && existingCheckpoint.variantUrl == variantUrl) {
+    if (existingCheckpoint != null && existingCheckpoint.variantUrl == playlistUrl) {
         resumeFromSegment = existingCheckpoint.lastFlushedIndex + 1
     } else {
         resumeFromSegment = 0
         if (sink.length() > 0L) {
-            // Stale partial file — different variant; truncate
             sink.open(append = false).use { it.flush() }
         }
     }
 
-    // ---- Step 3: Fetch and parse the media playlist ----
-    val mediaContent = fetcher.fetch(variantUrl, headers)
-    val mediaText = mediaContent.decodeToString()
-    val playlist = HlsPlaylistParser.parseMedia(mediaText, variantUrl)
-
-    // Segments that are actual media (not init). We need their count for progress.
     val mediaSegments = playlist.segments.filter { !it.isInitSegment }
     val totalMediaSegments = mediaSegments.size
     val initSegment = playlist.segments.firstOrNull { it.isInitSegment }
 
-    // Save initial checkpoint so we know the variant URL for future resumes.
     checkpointStore.save(
-        fileName,
+        checkpointKey,
         HlsCheckpoint(
-            variantUrl = variantUrl,
+            variantUrl = playlistUrl,
             totalSegments = totalMediaSegments,
             lastFlushedIndex = (resumeFromSegment - 1).coerceAtLeast(-1),
         ),
     )
 
-    // ---- Step 4: Collect resolved AES key bytes cache ----
     val keyCache = mutableMapOf<String, ByteArray>()
 
     suspend fun resolveKey(encKey: HlsEncryptionKey): ByteArray =
@@ -153,7 +208,6 @@ internal suspend fun runHlsDownload(
             fetcher.fetch(encKey.keyUri, headers)
         }
 
-    // Build the IV for a segment (falls back to 16-byte big-endian sequence number)
     fun buildIv(encKey: HlsEncryptionKey, segmentIndex: Long): ByteArray {
         return encKey.iv ?: ByteArray(16).also { iv ->
             var n = segmentIndex
@@ -164,12 +218,7 @@ internal suspend fun runHlsDownload(
         }
     }
 
-    // ---- Step 5: Download & assemble segments ----
-    // We fetch segments concurrently but write them in strict order.
-    // The semaphore limits in-flight fetches; each result is buffered until it is "next to write".
     val semaphore = Semaphore(maxConcurrentSegments)
-
-    // Open the sink once for the whole session
     val output = sink.open(append = resumeFromSegment > 0 || (initSegment != null && sink.length() > 0L))
 
     var completedCount = resumeFromSegment
@@ -177,7 +226,6 @@ internal suspend fun runHlsDownload(
 
     try {
         coroutineScope {
-            // Write init segment first (always at the beginning of the file, never skipped on resume)
             if (initSegment != null && sink.length() == 0L) {
                 ensureActive()
                 val initBytes = semaphore.withPermit { fetcher.fetch(initSegment.uri, headers, initSegment.byteRange) }
@@ -191,7 +239,6 @@ internal suspend fun runHlsDownload(
                 downloadedBytes += decrypted.size
             }
 
-            // Download segments with bounded prefetch window, writing in strict sequential order.
             val pendingFetches = ArrayDeque<Pair<Int, Deferred<ByteArray>>>()
             var nextToSchedule = resumeFromSegment.coerceAtLeast(0)
             if (resumeFromSegment > 0) {
@@ -222,28 +269,25 @@ internal suspend fun runHlsDownload(
                 val rawBytes = deferred.await()
                 ensureActive()
 
-                // Decrypt
                 val decryptedBytes = if (segment.encryptionKey != null) {
                     val key = resolveKey(segment.encryptionKey)
                     val iv = buildIv(segment.encryptionKey, absoluteIndex.toLong())
                     aesCipher.decrypt(rawBytes, key, iv)
                 } else rawBytes
 
-                // Strip fake image headers (e.g. PNG/JPEG) or truncated leading packets before MPEG-TS sync.
                 val segmentBytes = if (initSegment == null) {
                     stripLeadingGarbageBeforeTsSync(decryptedBytes)
                 } else decryptedBytes
 
-                // Write sequentially
                 output.write(segmentBytes)
                 output.flush()
                 downloadedBytes += segmentBytes.size
                 completedCount = absoluteIndex + 1
 
                 checkpointStore.save(
-                    fileName,
+                    checkpointKey,
                     HlsCheckpoint(
-                        variantUrl = variantUrl,
+                        variantUrl = playlistUrl,
                         totalSegments = totalMediaSegments,
                         lastFlushedIndex = absoluteIndex,
                     ),
@@ -253,16 +297,13 @@ internal suspend fun runHlsDownload(
             }
         }
     } catch (cancelled: CancellationException) {
-        // Partial file remains; checkpoint keeps the resume index.
         output.flush()
         output.close()
         throw cancelled
     }
 
     output.close()
-
-    // Download complete — delete the checkpoint.
-    checkpointStore.delete(fileName)
+    return downloadedBytes
 }
 
 /** Sanitizes [headers] removing hop-by-hop headers that must not be forwarded to segment URLs. */

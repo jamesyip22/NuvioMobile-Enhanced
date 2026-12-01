@@ -31,6 +31,7 @@ internal object HlsPlaylistParser {
 
         val variants = mutableListOf<Variant>()
         val audioGroupUris = mutableMapOf<String, String>()  // group-id -> URI
+        val defaultAudioGroups = mutableSetOf<String>()
 
         val lines = content.lines()
         var i = 0
@@ -56,7 +57,11 @@ internal object HlsPlaylistParser {
                 val groupId = attrs["GROUP-ID"]?.trim('"')
                 val uri = attrs["URI"]?.trim('"')
                 if (type == "AUDIO" && groupId != null && uri != null) {
-                    audioGroupUris[groupId] = resolveUri(uri, baseUrl)
+                    val isDefault = attrs["DEFAULT"]?.equals("YES", ignoreCase = true) == true
+                    if (isDefault || (groupId !in defaultAudioGroups && groupId !in audioGroupUris)) {
+                        audioGroupUris[groupId] = resolveUri(uri, baseUrl)
+                        if (isDefault) defaultAudioGroups += groupId
+                    }
                 }
             }
             i++

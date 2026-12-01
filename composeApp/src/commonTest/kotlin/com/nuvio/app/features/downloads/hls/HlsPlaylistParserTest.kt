@@ -107,6 +107,20 @@ class HlsPlaylistParserTest {
         assertTrue(result.audioUrl!!.contains("audio_en.m3u8"))
     }
 
+    @Test fun parseMaster_prefers_default_audio_rendition() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Spanish",URI="audio_es.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",DEFAULT=YES,URI="audio_en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="French",URI="audio_fr.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,AUDIO="audio"
+            video.m3u8
+        """.trimIndent()
+        val result = HlsPlaylistParser.parseMaster(playlist, "https://cdn.example.com/", DownloadPreferredResolution.P1080)
+        assertNotNull(result.audioUrl)
+        assertTrue(result.audioUrl!!.contains("audio_en.m3u8"))
+    }
+
     @Test fun parseMaster_throws_on_no_variants() {
         assertFailsWith<HlsParseException> {
             HlsPlaylistParser.parseMaster("#EXTM3U\n# just a comment\n", "https://cdn.example.com/", DownloadPreferredResolution.P1080)
